@@ -47,8 +47,9 @@
   .week-inner{max-width:480px;margin:0 auto;padding:12px 0 12px}
   @media(min-width:720px){.week-inner{max-width:780px}}
   @media(min-width:1100px){.week-inner{max-width:1080px}}
-  .week-nav{display:flex;flex-wrap:wrap;gap:8px;padding:4px 2px 4px 2px}
-  .wbtn{flex:0 0 auto;border:1px solid var(--border);background:var(--bg2);color:var(--muted);padding:7px 14px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;transition:all .15s}
+  .week-nav{display:flex;flex-wrap:nowrap;gap:8px;padding:4px 2px;overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none;-ms-overflow-style:none}
+  .week-nav::-webkit-scrollbar{display:none}
+  .wbtn{flex:0 0 auto;white-space:nowrap;border:1px solid var(--border);background:var(--bg2);color:var(--muted);padding:7px 14px;border-radius:999px;font-size:13px;font-weight:600;cursor:pointer;transition:all .15s}
   .wbtn.active{background:var(--text);color:var(--bg);border-color:var(--text)}
   .wbtn:hover{border-color:var(--border2);color:var(--text)}
   .wbtn .now-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#19C37D;margin-left:7px;box-shadow:0 0 0 3px rgba(25,195,125,.25);vertical-align:1px}
@@ -613,17 +614,44 @@ async function loadFromNpoint(){
   }catch(e){}
 }
 function currentWeek(){ const w=WEEKS.find(x=>x.id===state.weekId); return (w&&VISIBLE_WEEKS.some(x=>x.id===w.id))?w:currentVisibleWeek(); }
+/* Veckonavigationen är en enda rad med horisontell scroll. Den valda
+ * veckan centreras vid sidladdning och vid veckobyte med manuell
+ * scrollLeft-beräkning på själva nav-raden – scrollIntoView skulle även
+ * kunna scrolla sidan vertikalt, eftersom den scrollar alla scrollbara
+ * förfäder. Manuell scrollLeft rör bara nav-raden. */
+let _scrollActiveWeek=true; /* true vid sidladdning, sätts igen vid veckobyte */
+let _scrollActiveWeekSmooth=false;
+function scrollActiveWeekIntoView(smooth){
+  try{
+    const nav=document.getElementById('weekNav');
+    const active=nav?nav.querySelector('.wbtn.active'):null;
+    if(!nav||!active) return;
+    const navRect=nav.getBoundingClientRect();
+    const btnRect=active.getBoundingClientRect();
+    const max=Math.max(0,nav.scrollWidth-nav.clientWidth);
+    const target=Math.min(max,Math.max(0,
+      nav.scrollLeft+(btnRect.left-navRect.left)-(nav.clientWidth-active.offsetWidth)/2));
+    const reduceMotion=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if(smooth&&!reduceMotion&&nav.scrollTo) nav.scrollTo({left:target,behavior:'smooth'});
+    else nav.scrollLeft=target;
+  }catch(e){}
+}
 function renderWeekNav(){
-  const nav=document.getElementById('weekNav'); nav.innerHTML='';
+  const nav=document.getElementById('weekNav');
+  /* render() bygger om knapparna ofta (bl.a. vid synk var 45:e sekund);
+   * bevara scrollpositionen så att raden inte hoppar tillbaka till början. */
+  const prevScrollLeft=nav.scrollLeft;
+  nav.innerHTML='';
   const tw=THIS_WEEK;
   VISIBLE_WEEKS.forEach(w=>{
     const b=document.createElement('button');
     b.className='wbtn'+(w.id===state.weekId?' active':'');
     if(tw&&w.id===tw.id){ b.innerHTML='v'+w.n+'<span class="now-dot" title="Aktuell vecka"></span>'; }
     else b.textContent='v'+w.n;
-    b.onclick=()=>{ state.weekId=w.id; try{history.replaceState(null,'','?v='+w.id);}catch(e){} render(); saveAllLocal(); };
+    b.onclick=()=>{ state.weekId=w.id; _scrollActiveWeek=true; _scrollActiveWeekSmooth=true; try{history.replaceState(null,'','?v='+w.id);}catch(e){} render(); saveAllLocal(); };
     nav.appendChild(b);
   });
+  nav.scrollLeft=prevScrollLeft;
 }
 function getSlotsForDay(day, weekId){
   const std=STD_SLOTS.filter(s=>s.day===day);
@@ -651,6 +679,13 @@ function render(){
     document.getElementById('loading').style.display='none';
     document.getElementById('app').style.display='block';
     window.__appBooted=true;
+    if(_scrollActiveWeek){
+      const smooth=_scrollActiveWeekSmooth;
+      _scrollActiveWeek=false; _scrollActiveWeekSmooth=false;
+      /* Nästa frame, så att #app hunnit bli synlig och knapparna fått
+       * sin bredd innan centreringen räknas ut. */
+      requestAnimationFrame(()=>scrollActiveWeekIntoView(smooth));
+    }
   }catch(e){ window.__showAppError&&window.__showAppError(e.message,e.stack); }
 }
 function renderName(){
